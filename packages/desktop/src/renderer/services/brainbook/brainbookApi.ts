@@ -15,6 +15,15 @@ export async function signInBrainbook(request: BrainbookSignInRequest): Promise<
   return httpRequest<BrainbookStatus>('POST', '/api/brainbook/auth/signin', request);
 }
 
+
+export async function getBrainbookSsoUrl(platform: 'web' | 'desktop'): Promise<{ url: string }> {
+  return httpRequest<{ url: string }>('GET', `/api/brainbook/auth/sso/start?platform=${platform}`);
+}
+
+export async function completeBrainbookSso(code: string): Promise<unknown> {
+  return httpRequest<unknown>('POST', '/api/brainbook/auth/sso/callback', { code });
+}
+
 export async function signOutBrainbook(): Promise<void> {
   await httpRequest<void>('POST', '/api/brainbook/auth/signout');
 }

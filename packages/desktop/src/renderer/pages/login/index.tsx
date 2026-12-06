@@ -6,7 +6,9 @@ import { changeLanguage } from '@/renderer/services/i18n';
 import { useNavigate } from 'react-router-dom';
 import AppLoader from '@renderer/components/layout/AppLoader';
 import { useAuth } from '../../hooks/context/AuthContext';
-import { getBrainbookLoginOptions } from '@/renderer/services/brainbook/brainbookApi';
+import { completeBrainbookSso, getBrainbookLoginOptions, getBrainbookSsoUrl } from '@/renderer/services/brainbook/brainbookApi';
+import { openExternalUrl } from '@/renderer/utils/platform';
+import { ipcBridge } from '@/common';
 import './LoginPage.css';
 
 type MessageState = {
@@ -36,7 +38,7 @@ const deobfuscate = (text: string): string => {
 const LoginPage: React.FC = () => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { status, login, continueWithoutBrainbook } = useAuth();
+  const { status, login, continueWithoutBrainbook, refresh } = useAuth();
   const isSpringBoardPro = window.location.hostname === 'sbpro.ioteyeinc.com';
   const brandName = isSpringBoardPro ? 'SpringBoard Pro' : t('login.brand');
   const canContinueWithoutBrainbook = Boolean(window.electronAPI);
@@ -49,6 +51,7 @@ const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [supabaseAvailable, setSupabaseAvailable] = useState(false);
   const [checkingProviders, setCheckingProviders] = useState(true);
+  const [ssoLoading, setSsoLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,6 +113,20 @@ const LoginPage: React.FC = () => {
       void navigate('/guid', { replace: true });
     }
   }, [navigate, status]);
+
+  useEffect(() => {
+    if (!window.electronAPI) return;
+    return ipcBridge.deepLink.received.on((payload) => {
+      if (payload.action !== 'auth/sso') return;
+      const code = payload.params.code;
+      if (!code) return;
+      setSsoLoading(true);
+      void completeBrainbookSso(code)
+        .then(() => refresh())
+        .catch(() => setMessage({ type: 'error', text: t('login.errors.unknown') }))
+        .finally(() => setSsoLoading(false));
+    });
+  }, [refresh, t]);
 
   const clearMessageLater = useCallback(() => {
     if (messageTimer.current) {
@@ -212,6 +229,25 @@ const LoginPage: React.FC = () => {
     [login, navigate, password, rememberMe, showMessage, t, username]
   );
 
+  const handleTacLogin = useCallback(async () => {
+    if (!supabaseAvailable) return;
+    setSsoLoading(true);
+    setMessage(null);
+    try {
+      const platform = window.electronAPI ? 'desktop' : 'web';
+      const { url } = await getBrainbookSsoUrl(platform);
+      if (window.electronAPI) {
+        await openExternalUrl(url);
+      } else {
+        window.location.assign(url);
+      }
+    } catch {
+      setMessage({ type: 'error', text: t('login.errors.networkError') });
+    } finally {
+      setSsoLoading(false);
+    }
+  }, [supabaseAvailable, t]);
+
   const handleContinueWithoutBrainbook = useCallback(() => {
     if (continueWithoutBrainbook()) {
       void navigate('/guid', { replace: true });
@@ -253,6 +289,17 @@ const LoginPage: React.FC = () => {
           <h1 className='login-page__title'>{brandName}</h1>
           <p className='login-page__subtitle'>{t('login.subtitle')}</p>
         </div>
+
+        {supabaseAvailable ? (
+          <button
+            type='button'
+            className='login-page__submit'
+            onClick={handleTacLogin}
+            disabled={ssoLoading || checkingProviders}
+          >
+            {ssoLoading ? t('login.submitting') : 'Sign in with TAC'}
+          </button>
+        ) : null}
 
         <form className='login-page__form' onSubmit={handleSubmit}>
           {!checkingProviders && !supabaseAvailable ? (
